@@ -1,0 +1,1722 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>青柠记账 - 个人记账系统 (Supabase 云同步版)</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Chart.js 用于数据可视化 -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- 引入 Lucide 图标库 -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- 引入 Supabase JS SDK v2 -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <!-- 引入 Inter 字体 -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'PingFang SC', 'Microsoft YaHei', 'sans-serif'],
+                    },
+                    colors: {
+                        income: {
+                            DEFAULT: '#10b981', // 翡翠绿
+                            light: '#ecfdf5',
+                            dark: '#059669'
+                        },
+                        expense: {
+                            DEFAULT: '#f43f5e', // 珊瑚红
+                            light: '#fff1f2',
+                            dark: '#e11d48'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #f3f4f6;
+            color: #1f2937;
+            -webkit-font-smoothing: antialiased;
+        }
+        /* 手机端触控尺寸与安全区域 */
+        @media (max-width: 640px) {
+            body { padding-bottom: max(1.5rem, env(safe-area-inset-bottom)); }
+            input, select, textarea, button { touch-action: manipulation; }
+            input, select, textarea { font-size: 16px !important; }
+            #recordsList { max-height: none; }
+            #recordsList > div { padding-left: 1rem; padding-right: 1rem; min-height: 64px; }
+            #supabaseModal > div, #budgetModal > div, #clearModal > div { padding: 1.1rem; }
+        }
+        /* 自定义滚动条 */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #d1d5db;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #9ca3af;
+        }
+        .card-shadow {
+            box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.04), 0 2px 6px -1px rgba(0, 0, 0, 0.02);
+        }
+        /* 模态框动画 */
+        .modal-enter {
+            animation: modalFadeIn 0.2s ease-out forwards;
+        }
+        @keyframes modalFadeIn {
+            from { opacity: 0; transform: scale(0.95); }
+            to { opacity: 1; transform: scale(1); }
+        }
+        /* Toast 动画 */
+        .toast-enter {
+            animation: toastSlideIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        @keyframes toastSlideIn {
+            from { opacity: 0; transform: translateY(-20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        /* 呼吸灯效果 */
+        .pulse-dot {
+            animation: pulseDot 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+        @keyframes pulseDot {
+            0%, 100% { opacity: 1; }
+            50% { opacity: .4; }
+        }
+    </style>
+</head>
+<body class="min-h-screen pb-12">
+
+    <!-- 顶部导航栏 -->
+    <header class="bg-white/80 backdrop-blur-md sticky top-0 z-30 border-b border-gray-200/60">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2">
+            <div class="flex items-center space-x-3 shrink-0">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white shadow-sm">
+                    <i data-lucide="wallet" class="w-5 h-5"></i>
+                </div>
+                <div class="hidden sm:block">
+                    <h1 class="text-lg font-bold text-gray-900 tracking-tight leading-none">青柠记账</h1>
+                    <p class="text-xs text-gray-500 mt-0.5">个人财务管理助手</p>
+                </div>
+            </div>
+
+            <div class="flex items-center space-x-1.5 sm:space-x-2.5 overflow-x-auto no-scrollbar">
+                <!-- Supabase 连接状态指示灯按钮 -->
+                <button onclick="openSupabaseModal()" id="cloudStatusBtn" title="点击配置 Supabase 云端同步"
+                    class="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-gray-100 hover:bg-gray-200/80 text-gray-700 border border-gray-200/60 transition-all shrink-0">
+                    <span id="cloudStatusDot" class="w-2 h-2 rounded-full bg-gray-400"></span>
+                    <span id="cloudStatusText">本地模式</span>
+                    <i data-lucide="cloud" class="w-3.5 h-3.5 text-gray-500 ml-0.5 hidden sm:inline"></i>
+                </button>
+
+                <!-- 月份选择器 -->
+                <div class="relative flex items-center shrink-0">
+                    <input type="month" id="globalMonthPicker"
+                        class="text-xs sm:text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200/70 transition-colors rounded-xl px-2 sm:px-3 py-2 outline-none cursor-pointer border border-transparent focus:border-emerald-500 focus:bg-white">
+                </div>
+
+                <!-- 导出 CSV -->
+                <button onclick="exportCSV()" title="导出 CSV 账单"
+                    class="flex items-center space-x-1 px-2.5 sm:px-3 py-1.5 rounded-xl text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200/80 transition-colors shrink-0">
+                    <i data-lucide="download" class="w-4 h-4"></i>
+                    <span class="hidden md:inline">导出</span>
+                </button>
+
+                <!-- 清空数据 -->
+                <button onclick="openClearModal()" title="清空所有数据"
+                    class="flex items-center space-x-1 px-2.5 sm:px-3 py-1.5 rounded-xl text-sm font-medium text-rose-600 bg-rose-50 hover:bg-rose-100 transition-colors shrink-0">
+                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                    <span class="hidden md:inline">清空</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 主内容区域 -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
+
+        <!-- 1. 顶部概览卡片 -->
+        <section class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+            <!-- 总余额 -->
+            <div class="bg-gradient-to-br from-gray-900 to-gray-800 rounded-2xl p-5 text-white card-shadow relative overflow-hidden">
+                <div class="absolute -right-6 -top-6 w-24 h-24 rounded-full bg-white/5"></div>
+                <div class="flex items-center justify-between text-gray-300 text-sm font-medium">
+                    <span>账户总结余</span>
+                    <i data-lucide="landmark" class="w-4 h-4 opacity-80"></i>
+                </div>
+                <div class="mt-3 flex items-baseline space-x-1">
+                    <span class="text-lg font-medium text-gray-300">¥</span>
+                    <span id="statTotalBalance" class="text-3xl font-bold tracking-tight">0.00</span>
+                </div>
+                <div class="mt-3 text-xs text-gray-400 flex items-center justify-between">
+                    <span>本月结余：<span id="statMonthBalance" class="text-white font-medium">¥0.00</span></span>
+                </div>
+            </div>
+
+            <!-- 本月总收入 -->
+            <div class="bg-white rounded-2xl p-5 card-shadow border border-gray-100">
+                <div class="flex items-center justify-between">
+                    <span class="text-sm font-medium text-gray-500">本月总收入</span>
+                    <div class="w-8 h-8 rounded-full bg-income-light flex items-center justify-center text-income">
+                        <i data-lucide="trending-up" class="w-4 h-4"></i>
+                    </div>
+                </div>
+                <div class="mt-3 flex items-baseline space-x-1 text-gray-900">
+                    <span class="text-lg font-medium text-income">+¥</span>
+                    <span id="statMonthIncome" class="text-3xl font-bold tracking-tight text-income">0.00</span>
+                </div>
+                <div class="mt-3 text-xs text-gray-400" id="statIncomeCount">本月共 0 笔收入</div>
+            </div>
+
+            <!-- 本月总支出 -->
+            <div class="bg-white rounded-2xl p-5 card-shadow border border-gray-100">
+                <div class="flex items-center justify-between">
+                    <span class="text-sm font-medium text-gray-500">本月总支出</span>
+                    <div class="w-8 h-8 rounded-full bg-expense-light flex items-center justify-center text-expense">
+                        <i data-lucide="trending-down" class="w-4 h-4"></i>
+                    </div>
+                </div>
+                <div class="mt-3 flex items-baseline space-x-1 text-gray-900">
+                    <span class="text-lg font-medium text-expense">-¥</span>
+                    <span id="statMonthExpense" class="text-3xl font-bold tracking-tight text-expense">0.00</span>
+                </div>
+                <div class="mt-3 text-xs text-gray-400" id="statExpenseCount">本月共 0 笔支出</div>
+            </div>
+
+            <!-- 月度预算卡片 -->
+            <div class="bg-white rounded-2xl p-5 card-shadow border border-gray-100 cursor-pointer hover:border-emerald-200 transition-colors group"
+                 onclick="openBudgetModal()" title="点击修改月度预算">
+                <div class="flex items-center justify-between">
+                    <span class="text-sm font-medium text-gray-500 flex items-center gap-1">
+                        月度预算
+                        <i data-lucide="pencil" class="w-3.5 h-3.5 text-gray-400 group-hover:text-emerald-600 transition-colors"></i>
+                    </span>
+                    <span id="budgetPercentText" class="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600">0%</span>
+                </div>
+                <div class="mt-3 flex items-baseline justify-between">
+                    <div>
+                        <span class="text-xs text-gray-400">剩余可用</span>
+                        <div id="budgetRemainingText" class="text-xl font-bold text-gray-900 mt-0.5">¥0.00</div>
+                    </div>
+                    <div class="text-right">
+                        <span class="text-xs text-gray-400">总预算</span>
+                        <div id="budgetTotalText" class="text-sm font-semibold text-gray-700 mt-0.5">¥0.00</div>
+                    </div>
+                </div>
+                <!-- 进度条 -->
+                <div class="mt-3 w-full bg-gray-100 rounded-full h-2.5 overflow-hidden">
+                    <div id="budgetProgressBar" class="bg-emerald-500 h-2.5 rounded-full transition-all duration-500" style="width: 0%"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 主体双栏布局 -->
+        <section class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+            <!-- 左侧：快捷记账表单 -->
+            <div class="lg:col-span-4 bg-white rounded-2xl p-5 sm:p-6 card-shadow border border-gray-100 lg:sticky lg:top-22">
+                <div class="flex items-center justify-between mb-5">
+                    <h2 id="formTitle" class="text-lg font-bold text-gray-900">记一笔</h2>
+                    <button id="cancelEditBtn" onclick="resetForm()" class="hidden text-xs font-medium text-gray-500 hover:text-gray-800 px-2.5 py-1 rounded-lg bg-gray-100 transition-colors">
+                        取消编辑
+                    </button>
+                </div>
+
+                <form id="recordForm" onsubmit="handleFormSubmit(event)" class="space-y-4">
+                    <input type="hidden" id="editRecordId" value="">
+
+                    <!-- 支出/收入 切换器 -->
+                    <div class="grid grid-cols-2 p-1 bg-gray-100 rounded-xl">
+                        <button type="button" id="tabExpense" onclick="switchFormType('expense')"
+                            class="py-2 text-sm font-semibold rounded-lg transition-all bg-white text-expense shadow-sm">
+                            支出
+                        </button>
+                        <button type="button" id="tabIncome" onclick="switchFormType('income')"
+                            class="py-2 text-sm font-semibold rounded-lg transition-all text-gray-500 hover:text-gray-800">
+                            收入
+                        </button>
+                    </div>
+
+                    <!-- 金额输入 -->
+                    <div>
+                        <label class="block text-xs font-medium text-gray-500 mb-1.5">金额 (元)</label>
+                        <div class="relative">
+                            <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-lg font-bold text-gray-400">¥</span>
+                            <input type="number" id="inputAmount" step="0.01" min="0.01" placeholder="0.00" required
+                                class="w-full pl-9 pr-4 py-3 text-2xl font-bold text-gray-900 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition-all">
+                        </div>
+                    </div>
+
+                    <!-- 分类选择网格 -->
+                    <div>
+                        <label class="block text-xs font-medium text-gray-500 mb-2">选择分类</label>
+                        <div id="categoryGrid" class="grid grid-cols-4 gap-2">
+                            <!-- 由 JS 动态渲染 -->
+                        </div>
+                    </div>
+
+                    <!-- 日期选择 -->
+                    <div>
+                        <label class="block text-xs font-medium text-gray-500 mb-1.5">日期</label>
+                        <input type="date" id="inputDate" required
+                            class="w-full px-3.5 py-2.5 text-sm font-medium text-gray-700 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition-all">
+                    </div>
+
+                    <!-- 备注输入 -->
+                    <div>
+                        <label class="block text-xs font-medium text-gray-500 mb-1.5">备注 (可选)</label>
+                        <input type="text" id="inputNote" maxlength="40" placeholder="写点什么，例如：午餐、地铁通勤..."
+                            class="w-full px-3.5 py-2.5 text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition-all">
+                    </div>
+
+                    <!-- 提交按钮 -->
+                    <button type="submit" id="submitBtn"
+                        class="w-full py-3 rounded-xl text-sm font-semibold text-white bg-expense hover:bg-expense-dark active:scale-[0.99] transition-all shadow-sm flex items-center justify-center space-x-2 disabled:opacity-60 disabled:cursor-not-allowed">
+                        <i data-lucide="check" id="submitBtnIcon" class="w-4 h-4"></i>
+                        <span id="submitBtnText">保存支出记录</span>
+                    </button>
+                </form>
+            </div>
+
+            <!-- 右侧：图表 + 账单明细 -->
+            <div class="lg:col-span-8 space-y-6">
+
+                <!-- 3. 数据可视化图表区域 -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                    <!-- 支出分类占比图 -->
+                    <div class="bg-white rounded-2xl p-5 card-shadow border border-gray-100">
+                        <div class="flex items-center justify-between mb-4">
+                            <h3 class="text-sm font-bold text-gray-900">本月支出分类占比</h3>
+                            <span class="text-xs text-gray-400" id="pieChartMonthLabel">2026年12月</span>
+                        </div>
+                        <div class="relative h-56 flex items-center justify-center">
+                            <canvas id="categoryPieChart"></canvas>
+                            <div id="pieEmptyState" class="hidden absolute inset-0 flex flex-col items-center justify-center text-gray-400 text-xs">
+                                <i data-lucide="pie-chart" class="w-8 h-8 mb-2 opacity-40"></i>
+                                <span>本月暂无支出数据</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 最近 7 天 / 月度收支趋势图 -->
+                    <div class="bg-white rounded-2xl p-5 card-shadow border border-gray-100">
+                        <div class="flex items-center justify-between mb-4">
+                            <h3 class="text-sm font-bold text-gray-900">收支对比趋势</h3>
+                            <div class="flex bg-gray-100 p-0.5 rounded-lg text-xs font-medium">
+                                <button type="button" id="trend7dBtn" onclick="switchTrendMode('7d')" class="px-2 py-1 rounded-md bg-white text-gray-900 shadow-sm transition-all">近7天</button>
+                                <button type="button" id="trend6mBtn" onclick="switchTrendMode('6m')" class="px-2 py-1 rounded-md text-gray-500 hover:text-gray-900 transition-all">近6月</button>
+                            </div>
+                        </div>
+                        <div class="relative h-56">
+                            <canvas id="trendBarChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 4. 账单明细列表 -->
+                <div class="bg-white rounded-2xl card-shadow border border-gray-100 overflow-hidden">
+                    <!-- 列表头部与筛选栏 -->
+                    <div class="p-5 border-b border-gray-100 space-y-4">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <h3 class="text-base font-bold text-gray-900 flex items-center gap-2">
+                                账单明细
+                                <span id="filteredCountBadge" class="text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">0 笔</span>
+                            </h3>
+                            <div class="flex items-center gap-2">
+                                <button onclick="loadDemoData()" class="text-xs font-medium text-emerald-600 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1">
+                                    <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                                    <span>加载示例数据</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- 筛选控件 -->
+                        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                            <!-- 关键词搜索 -->
+                            <div class="sm:col-span-5 relative">
+                                <i data-lucide="search" class="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                                <input type="text" id="filterSearch" oninput="renderRecords()" placeholder="搜索备注或分类..."
+                                    class="w-full pl-9 pr-3 py-2 text-sm bg-gray-50 border border-gray-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500 transition-all">
+                            </div>
+                            <!-- 类型筛选 -->
+                            <div class="sm:col-span-3">
+                                <select id="filterType" onchange="updateFilterCategoryOptions(); renderRecords()"
+                                    class="w-full px-3 py-2 text-sm bg-gray-50 border border-gray-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500 transition-all cursor-pointer">
+                                    <option value="all">全部类型</option>
+                                    <option value="expense">仅看支出</option>
+                                    <option value="income">仅看收入</option>
+                                </select>
+                            </div>
+                            <!-- 分类筛选 -->
+                            <div class="sm:col-span-4">
+                                <select id="filterCategory" onchange="renderRecords()"
+                                    class="w-full px-3 py-2 text-sm bg-gray-50 border border-gray-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500 transition-all cursor-pointer">
+                                    <option value="all">全部分类</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 记录列表容器 -->
+                    <div id="recordsList" class="divide-y divide-gray-100 max-h-[540px] overflow-y-auto">
+                        <!-- 由 JS 动态渲染 -->
+                    </div>
+
+                    <!-- 空状态 -->
+                    <div id="recordsEmptyState" class="hidden py-14 px-6 text-center">
+                        <div class="w-14 h-14 mx-auto rounded-2xl bg-gray-100 flex items-center justify-center text-gray-400 mb-3">
+                            <i data-lucide="receipt" class="w-7 h-7"></i>
+                        </div>
+                        <p class="text-sm font-medium text-gray-600">当前筛选条件下暂无账单记录</p>
+                        <p class="text-xs text-gray-400 mt-1">在左侧记一笔，或点击右上角“加载示例数据”快速体验</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- ==================== Supabase 云端设置弹窗 ==================== -->
+    <div id="supabaseModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 overflow-y-auto">
+        <div class="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl modal-enter my-8">
+            <div class="flex items-center justify-between pb-4 border-b border-gray-100">
+                <div class="flex items-center space-x-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                        <i data-lucide="database" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-base font-bold text-gray-900">Supabase 云端数据库设置</h3>
+                        <p class="text-xs text-gray-500">配置后将自动把账单与预算实时同步到云端</p>
+                    </div>
+                </div>
+                <button onclick="closeSupabaseModal()" class="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition-colors">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <!-- 选项卡切换 -->
+            <div class="flex space-x-1 p-1 bg-gray-100 rounded-xl mt-4 mb-5">
+                <button type="button" id="sbTabConfig" onclick="switchSbTab('config')"
+                    class="flex-1 py-2 text-xs sm:text-sm font-semibold rounded-lg bg-white text-gray-900 shadow-sm transition-all">
+                    连接配置
+                </button>
+                <button type="button" id="sbTabSql" onclick="switchSbTab('sql')"
+                    class="flex-1 py-2 text-xs sm:text-sm font-semibold rounded-lg text-gray-500 hover:text-gray-900 transition-all">
+                    建表 SQL 指引
+                </button>
+            </div>
+
+            <!-- 标签页 1：连接配置 -->
+            <div id="sbPanelConfig" class="space-y-4">
+                <div>
+                    <label class="block text-xs font-medium text-gray-700 mb-1.5">Project URL</label>
+                    <input type="url" id="sbUrlInput" placeholder="https://xxxxxxxxxxxx.supabase.co"
+                        class="w-full px-3.5 py-2.5 text-sm text-gray-800 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition-all">
+                </div>
+
+                <div id="sbHistoryWrap" class="hidden">
+                    <label class="block text-xs font-medium text-gray-700 mb-1.5">历史连接</label>
+                    <div id="sbHistoryList" class="space-y-2"></div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-medium text-gray-700 mb-1.5">Anon Public Key</label>
+                    <div class="relative">
+                        <input type="password" id="sbKeyInput" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                            class="w-full pl-3.5 pr-10 py-2.5 text-sm text-gray-800 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition-all font-mono">
+                        <button type="button" onclick="toggleSbKeyVisibility()" title="显示/隐藏 Key"
+                            class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700">
+                            <i data-lucide="eye" id="sbKeyEyeIcon" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                    <p class="text-[11px] text-gray-400 mt-1.5">
+                        可在 Supabase 控制台的 <span class="font-medium text-gray-600">Project Settings → API</span> 中获取上述信息。配置仅保存在您的浏览器本地。
+                    </p>
+                </div>
+
+                <!-- 连接状态提示条 -->
+                <div id="sbModalStatusBox" class="hidden rounded-xl p-3 text-xs flex items-center space-x-2">
+                    <i data-lucide="info" class="w-4 h-4 shrink-0"></i>
+                    <span id="sbModalStatusText"></span>
+                </div>
+
+                <!-- 操作按钮组 -->
+                <div class="pt-2 space-y-2.5">
+                    <button type="button" id="btnTestSaveSb" onclick="testAndSaveSupabase()"
+                        class="w-full py-2.5 rounded-xl text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] transition-all flex items-center justify-center space-x-2 shadow-sm disabled:opacity-60">
+                        <i data-lucide="plug-zap" class="w-4 h-4"></i>
+                        <span id="btnTestSaveSbText">测试并保存连接</span>
+                    </button>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button type="button" id="btnUploadLocal" onclick="uploadLocalToCloud()"
+                            class="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/70 transition-colors flex items-center justify-center space-x-1.5 disabled:opacity-50 disabled:cursor-not-allowed">
+                            <i data-lucide="upload-cloud" class="w-4 h-4"></i>
+                            <span>一键上传本地数据至云端</span>
+                        </button>
+
+                        <button type="button" id="btnDisconnectSb" onclick="disconnectSupabase()"
+                            class="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-medium text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200/70 transition-colors flex items-center justify-center space-x-1.5">
+                            <i data-lucide="unplug" class="w-4 h-4"></i>
+                            <span>断开连接（切回本地）</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 标签页 2：建表 SQL 指引 -->
+            <div id="sbPanelSql" class="hidden space-y-3">
+                <div class="bg-amber-50 border border-amber-200/70 rounded-xl p-3 text-xs text-amber-800 leading-relaxed">
+                    <span class="font-semibold">使用步骤：</span>
+                    登录 Supabase 控制台 → 左侧菜单打开 <strong>SQL Editor</strong> → 新建查询并粘贴下方 SQL 点击 <strong>Run</strong> 即可完成建表与策略配置。
+                </div>
+
+                <div class="relative">
+                    <button type="button" onclick="copySqlScript()"
+                        class="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-white/90 hover:bg-white text-gray-700 shadow-sm border border-gray-200 flex items-center space-x-1 transition-all">
+                        <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                        <span>复制 SQL</span>
+                    </button>
+                    <pre id="sqlScriptBlock" class="bg-gray-900 text-gray-100 rounded-xl p-4 text-[11px] sm:text-xs font-mono overflow-x-auto max-h-64 leading-relaxed select-all">-- 1. 创建账单明细表 (transactions)
+create table if not exists public.transactions (
+  id text primary key,
+  type text not null check (type in ('income', 'expense')),
+  category text not null,
+  amount numeric(12, 2) not null check (amount > 0),
+  date date not null,
+  note text default '',
+  created_at timestamptz default now()
+);
+
+-- 2. 创建系统设置表 (settings，用于存储月度预算)
+create table if not exists public.settings (
+  key text primary key,
+  value text not null,
+  updated_at timestamptz default now()
+);
+
+-- 3. 启用 RLS 并添加放行策略（个人测试/无登录模式）
+alter table public.transactions enable row level security;
+alter table public.settings enable row level security;
+
+drop policy if exists "Allow all access to transactions" on public.transactions;
+create policy "Allow all access to transactions"
+  on public.transactions for all
+  using (true) with check (true);
+
+drop policy if exists "Allow all access to settings" on public.settings;
+create policy "Allow all access to settings"
+  on public.settings for all
+  using (true) with check (true);
+
+-- 4. 初始化默认预算（可选）
+insert into public.settings (key, value)
+values ('monthly_budget', '5000')
+on conflict (key) do nothing;</pre>
+                </div>
+
+                <p class="text-[11px] text-gray-500">
+                    💡 安全提示：上述 RLS 策略允许持有 Anon Key 的客户端直接读写。如果您计划将应用公开部署给多人使用，建议配合 Supabase Auth 添加 `auth.uid()` 隔离策略。
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <!-- 预算编辑模态框 -->
+    <div id="budgetModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl modal-enter">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-lg font-bold text-gray-900">设置月度预算</h3>
+                <button onclick="closeBudgetModal()" class="text-gray-400 hover:text-gray-600">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <p class="text-xs text-gray-500 mb-4">为每个月设定一个合理的支出上限，帮助您更好地管理财务。</p>
+            <div class="relative mb-5">
+                <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-lg font-bold text-gray-400">¥</span>
+                <input type="number" id="budgetInput" min="0" step="100" placeholder="例如：5000"
+                    class="w-full pl-9 pr-4 py-3 text-xl font-bold text-gray-900 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20">
+            </div>
+            <div class="flex space-x-3">
+                <button onclick="closeBudgetModal()" class="flex-1 py-2.5 rounded-xl text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 transition-colors">取消</button>
+                <button onclick="saveBudget()" class="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 transition-colors">保存预算</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 清空确认模态框 -->
+    <div id="clearModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl modal-enter">
+            <div class="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mb-4">
+                <i data-lucide="alert-triangle" class="w-6 h-6"></i>
+            </div>
+            <h3 class="text-lg font-bold text-gray-900 mb-1">确定清空所有数据？</h3>
+            <p class="text-sm text-gray-500 mb-6" id="clearModalDesc">此操作将永久删除本地存储的所有账单记录且无法恢复。建议先导出 CSV 备份。</p>
+            <div class="flex space-x-3">
+                <button onclick="closeClearModal()" class="flex-1 py-2.5 rounded-xl text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 transition-colors">取消</button>
+                <button onclick="confirmClearAllData()" class="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 transition-colors">确认清空</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast 提示容器 -->
+    <div id="toastContainer" class="fixed top-5 right-5 z-50 space-y-2 pointer-events-none"></div>
+
+    <script>
+        // ==================== 常量与配置 ====================
+        const STORAGE_KEY_RECORDS = 'lemon_ledger_records_v1';
+        const STORAGE_KEY_BUDGET = 'lemon_ledger_budget_v1';
+        const STORAGE_KEY_SUPABASE = 'lemon_ledger_supabase_config_v1';
+        const STORAGE_KEY_SUPABASE_HISTORY = 'lemon_ledger_supabase_history_v1';
+
+        const CATEGORIES = {
+            expense: [
+                { id: 'food', name: '餐饮', icon: 'utensils', color: '#f97316', bg: 'bg-orange-50', text: 'text-orange-600' },
+                { id: 'transport', name: '交通', icon: 'bus', color: '#3b82f6', bg: 'bg-blue-50', text: 'text-blue-600' },
+                { id: 'shopping', name: '购物', icon: 'shopping-bag', color: '#ec4899', bg: 'bg-pink-50', text: 'text-pink-600' },
+                { id: 'entertainment', name: '娱乐', icon: 'gamepad-2', color: '#8b5cf6', bg: 'bg-violet-50', text: 'text-violet-600' },
+                { id: 'housing', name: '居家', icon: 'home', color: '#14b8a6', bg: 'bg-teal-50', text: 'text-teal-600' },
+                { id: 'medical', name: '医疗', icon: 'heart-pulse', color: '#ef4444', bg: 'bg-red-50', text: 'text-red-600' },
+                { id: 'education', name: '教育', icon: 'graduation-cap', color: '#6366f1', bg: 'bg-indigo-50', text: 'text-indigo-600' },
+                { id: 'other_exp', name: '其他', icon: 'more-horizontal', color: '#64748b', bg: 'bg-slate-100', text: 'text-slate-600' }
+            ],
+            income: [
+                { id: 'salary', name: '工资', icon: 'briefcase', color: '#10b981', bg: 'bg-emerald-50', text: 'text-emerald-600' },
+                { id: 'bonus', name: '奖金', icon: 'award', color: '#f59e0b', bg: 'bg-amber-50', text: 'text-amber-600' },
+                { id: 'invest', name: '理财', icon: 'line-chart', color: '#06b6d4', bg: 'bg-cyan-50', text: 'text-cyan-600' },
+                { id: 'parttime', name: '兼职', icon: 'laptop', color: '#8b5cf6', bg: 'bg-violet-50', text: 'text-violet-600' },
+                { id: 'gift', name: '礼金', icon: 'gift', color: '#ec4899', bg: 'bg-pink-50', text: 'text-pink-600' },
+                { id: 'other_inc', name: '其他', icon: 'coins', color: '#64748b', bg: 'bg-slate-100', text: 'text-slate-600' }
+            ]
+        };
+
+        // ==================== 应用状态 ====================
+        let records = [];
+        let monthlyBudget = 5000;
+        let currentFormType = 'expense';
+        let selectedCategoryId = 'food';
+        let currentMonth = getTodayMonthStr();
+        let trendMode = '7d';
+
+        // Supabase 状态
+        let supabaseClient = null;
+        let isCloudConnected = false;
+
+        let pieChartInstance = null;
+        let barChartInstance = null;
+
+        // ==================== 工具函数 ====================
+        function getTodayDateStr() {
+            const d = new Date();
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
+
+        function getTodayMonthStr() {
+            return getTodayDateStr().slice(0, 7);
+        }
+
+        function formatMoney(num) {
+            return Number(num || 0).toLocaleString('zh-CN', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+            });
+        }
+
+        function getCategoryInfo(type, id) {
+            const list = CATEGORIES[type] || [];
+            return list.find(c => c.id === id) || list[list.length - 1];
+        }
+
+        function showToast(message, type = 'success') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            const colors = {
+                success: 'bg-gray-900 text-white',
+                error: 'bg-rose-600 text-white',
+                info: 'bg-emerald-600 text-white',
+                warning: 'bg-amber-600 text-white'
+            };
+            toast.className = `toast-enter pointer-events-auto px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium flex items-center space-x-2 max-w-xs sm:max-w-sm ${colors[type] || colors.success}`;
+            toast.innerHTML = `<span class="leading-snug">${message}</span>`;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateY(-10px)';
+                toast.style.transition = 'all 0.25s ease';
+                setTimeout(() => toast.remove(), 250);
+            }, 3000);
+        }
+
+        function setSubmitLoading(isLoading) {
+            const btn = document.getElementById('submitBtn');
+            const textEl = document.getElementById('submitBtnText');
+            btn.disabled = isLoading;
+            if (isLoading) {
+                textEl.dataset.prev = textEl.textContent;
+                textEl.textContent = '同步中...';
+            } else if (textEl.dataset.prev) {
+                textEl.textContent = textEl.dataset.prev;
+            }
+        }
+
+        // ==================== 本地存储 ====================
+        function loadLocalData() {
+            try {
+                const savedRecords = localStorage.getItem(STORAGE_KEY_RECORDS);
+                if (savedRecords) {
+                    records = JSON.parse(savedRecords);
+                } else {
+                    records = generateDemoRecords();
+                    saveLocalRecords();
+                }
+
+                const savedBudget = localStorage.getItem(STORAGE_KEY_BUDGET);
+                if (savedBudget !== null) {
+                    monthlyBudget = parseFloat(savedBudget) || 5000;
+                }
+            } catch (e) {
+                console.error('读取本地存储失败:', e);
+                records = [];
+            }
+        }
+
+        function saveLocalRecords() {
+            try {
+                localStorage.setItem(STORAGE_KEY_RECORDS, JSON.stringify(records));
+            } catch (e) {
+                showToast('保存本地数据失败', 'error');
+            }
+        }
+
+        function saveLocalBudget() {
+            localStorage.setItem(STORAGE_KEY_BUDGET, String(monthlyBudget));
+        }
+
+        function generateDemoRecords() {
+            const today = new Date();
+            const offsetDate = (daysAgo) => {
+                const d = new Date(today);
+                d.setDate(d.getDate() - daysAgo);
+                return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            };
+
+            return [
+                { id: 'demo_1', type: 'income', category: 'salary', amount: 12500, date: offsetDate(15), note: '12月份工资' },
+                { id: 'demo_2', type: 'expense', category: 'housing', amount: 2800, date: offsetDate(12), note: '房租与物业费' },
+                { id: 'demo_3', type: 'expense', category: 'food', amount: 68.5, date: offsetDate(5), note: '周末和朋友吃轻食' },
+                { id: 'demo_4', type: 'expense', category: 'transport', amount: 35, date: offsetDate(4), note: '地铁卡充值' },
+                { id: 'demo_5', type: 'expense', category: 'shopping', amount: 299, date: offsetDate(3), note: '购买冬季保暖外套' },
+                { id: 'demo_6', type: 'income', category: 'invest', amount: 320, date: offsetDate(2), note: '货币基金月度收益' },
+                { id: 'demo_7', type: 'expense', category: 'entertainment', amount: 98, date: offsetDate(1), note: '电影票与爆米花' },
+                { id: 'demo_8', type: 'expense', category: 'food', amount: 42, date: offsetDate(0), note: '工作日午餐外卖' }
+            ];
+        }
+
+        // ==================== Supabase 云端核心逻辑 ====================
+        function getSavedSbConfig() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY_SUPABASE);
+                return raw ? JSON.parse(raw) : null;
+            } catch {
+                return null;
+            }
+        }
+
+        function getSbHistory() {
+            try {
+                const value = JSON.parse(localStorage.getItem(STORAGE_KEY_SUPABASE_HISTORY) || '[]');
+                return Array.isArray(value) ? value.filter(item => item && item.url && item.key) : [];
+            } catch { return []; }
+        }
+
+        function saveSbHistory(cfg) {
+            const history = [cfg, ...getSbHistory().filter(item => item.url !== cfg.url)];
+            localStorage.setItem(STORAGE_KEY_SUPABASE_HISTORY, JSON.stringify(history.slice(0, 8)));
+        }
+
+        function renderSbHistory() {
+            const history = getSbHistory();
+            const wrap = document.getElementById('sbHistoryWrap');
+            const list = document.getElementById('sbHistoryList');
+            wrap.classList.toggle('hidden', history.length === 0);
+            list.replaceChildren();
+            history.forEach((cfg, index) => {
+                const row = document.createElement('button');
+                row.type = 'button';
+                row.className = 'w-full text-left px-3 py-2 rounded-lg border border-gray-200 hover:border-emerald-400 bg-white text-xs text-gray-700';
+                row.textContent = `${cfg.url} · ${index === 0 ? '最近使用' : '历史连接'}`;
+                row.onclick = () => {
+                    document.getElementById('sbUrlInput').value = cfg.url;
+                    document.getElementById('sbKeyInput').value = cfg.key;
+                    setModalStatus('已载入历史配置，请点击“测试并保存连接”重新连接。', 'info');
+                };
+                list.appendChild(row);
+            });
+        }
+
+        function updateCloudStatusUI() {
+            const btn = document.getElementById('cloudStatusBtn');
+            const dot = document.getElementById('cloudStatusDot');
+            const text = document.getElementById('cloudStatusText');
+            const uploadBtn = document.getElementById('btnUploadLocal');
+            const clearDesc = document.getElementById('clearModalDesc');
+
+            if (isCloudConnected) {
+                btn.className = 'flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80 transition-all shrink-0';
+                dot.className = 'w-2 h-2 rounded-full bg-emerald-500 pulse-dot';
+                text.textContent = '已连接 Supabase';
+                if (uploadBtn) uploadBtn.disabled = false;
+                if (clearDesc) clearDesc.textContent = '当前处于 Supabase 云端模式，此操作将永久删除云端数据库与本地的所有账单记录且无法恢复！';
+            } else {
+                btn.className = 'flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-gray-100 hover:bg-gray-200/80 text-gray-700 border border-gray-200/60 transition-all shrink-0';
+                dot.className = 'w-2 h-2 rounded-full bg-gray-400';
+                text.textContent = '本地模式';
+                if (uploadBtn) uploadBtn.disabled = true;
+                if (clearDesc) clearDesc.textContent = '此操作将永久删除本地存储的所有账单记录且无法恢复。建议先导出 CSV 备份。';
+            }
+        }
+
+        function setModalStatus(msg, type = 'info') {
+            const box = document.getElementById('sbModalStatusBox');
+            const text = document.getElementById('sbModalStatusText');
+            const styles = {
+                info: 'bg-blue-50 text-blue-700 border border-blue-200/70',
+                success: 'bg-emerald-50 text-emerald-700 border border-emerald-200/70',
+                error: 'bg-rose-50 text-rose-700 border border-rose-200/70'
+            };
+            box.className = `rounded-xl p-3 text-xs flex items-center space-x-2 ${styles[type] || styles.info}`;
+            text.textContent = msg;
+            box.classList.remove('hidden');
+        }
+
+        async function initSupabaseFromStorage() {
+            const cfg = getSavedSbConfig();
+            if (!cfg || !cfg.url || !cfg.key) {
+                isCloudConnected = false;
+                updateCloudStatusUI();
+                return;
+            }
+            if (!window.supabase) {
+                showToast('Supabase SDK 加载失败，已回退到本地模式', 'error');
+                return;
+            }
+            try {
+                supabaseClient = window.supabase.createClient(cfg.url, cfg.key);
+                const ok = await syncFromCloud(true);
+                if (ok) {
+                    isCloudConnected = true;
+                    updateCloudStatusUI();
+                } else {
+                    isCloudConnected = false;
+                    updateCloudStatusUI();
+                }
+            } catch (err) {
+                console.error('Supabase 初始化失败:', err);
+                isCloudConnected = false;
+                updateCloudStatusUI();
+            }
+        }
+
+        async function syncFromCloud(silent = false) {
+            if (!supabaseClient) return false;
+            try {
+                // 拉取账单
+                const { data: txData, error: txErr } = await supabaseClient
+                    .from('transactions')
+                    .select('id, type, category, amount, date, note')
+                    .order('date', { ascending: false });
+
+                if (txErr) throw txErr;
+
+                records = (txData || []).map(r => ({
+                    ...r,
+                    amount: Number(r.amount)
+                }));
+                saveLocalRecords();
+
+                // 拉取月度预算设置
+                const { data: setData, error: setErr } = await supabaseClient
+                    .from('settings')
+                    .select('value')
+                    .eq('key', 'monthly_budget')
+                    .maybeSingle();
+
+                if (!setErr && setData && setData.value !== undefined) {
+                    monthlyBudget = parseFloat(setData.value) || 5000;
+                    saveLocalBudget();
+                }
+
+                refreshAll();
+                if (!silent) showToast('已从 Supabase 同步最新数据', 'info');
+                return true;
+            } catch (err) {
+                console.error('云端同步失败:', err);
+                if (!silent) showToast(`云端同步失败：${err.message || '请检查表结构或网络'}`, 'error');
+                return false;
+            }
+        }
+
+        async function testAndSaveSupabase() {
+            const url = document.getElementById('sbUrlInput').value.trim();
+            const key = document.getElementById('sbKeyInput').value.trim();
+
+            if (!url || !key) {
+                setModalStatus('请完整填写 Project URL 和 Anon Public Key', 'error');
+                return;
+            }
+            if (!url.startsWith('http://') && !url.startsWith('https://')) {
+                setModalStatus('Project URL 格式不正确，需以 https:// 开头', 'error');
+                return;
+            }
+
+            const btn = document.getElementById('btnTestSaveSb');
+            const btnText = document.getElementById('btnTestSaveSbText');
+            btn.disabled = true;
+            btnText.textContent = '正在测试连接...';
+
+            try {
+                const tempClient = window.supabase.createClient(url, key);
+                const { error } = await tempClient
+                    .from('transactions')
+                    .select('id')
+                    .limit(1);
+
+                if (error) throw error;
+
+                // 保存配置并切换为云端模式
+                localStorage.setItem(STORAGE_KEY_SUPABASE, JSON.stringify({ url, key }));
+                saveSbHistory({ url, key });
+                renderSbHistory();
+                supabaseClient = tempClient;
+                isCloudConnected = true;
+                updateCloudStatusUI();
+                setModalStatus('连接成功！已切换至 Supabase 云端同步模式。', 'success');
+                showToast('Supabase 连接成功，正在拉取云端数据...', 'info');
+                await syncFromCloud(true);
+            } catch (err) {
+                console.error('测试连接失败:', err);
+                let hint = err.message || '未知错误';
+                if (hint.includes('relation') || hint.includes('does not exist')) {
+                    hint = '连接到了数据库，但找不到 transactions 表。请先切换到“建表 SQL 指引”执行脚本。';
+                }
+                setModalStatus(`连接失败：${hint}`, 'error');
+                showToast(`连接失败：${hint}`, 'error');
+            } finally {
+                btn.disabled = false;
+                btnText.textContent = '测试并保存连接';
+            }
+        }
+
+        async function uploadLocalToCloud() {
+            if (!isCloudConnected || !supabaseClient) {
+                setModalStatus('请先成功连接 Supabase 后再上传数据', 'error');
+                return;
+            }
+            if (records.length === 0) {
+                showToast('当前没有可上传的本地账单数据', 'warning');
+                return;
+            }
+
+            const btn = document.getElementById('btnUploadLocal');
+            btn.disabled = true;
+            try {
+                const payload = records.map(r => ({
+                    id: String(r.id),
+                    type: r.type,
+                    category: r.category,
+                    amount: Number(r.amount),
+                    date: r.date,
+                    note: r.note || ''
+                }));
+
+                const { error } = await supabaseClient
+                    .from('transactions')
+                    .upsert(payload, { onConflict: 'id' });
+
+                if (error) throw error;
+
+                // 同时上传预算
+                await supabaseClient
+                    .from('settings')
+                    .upsert({ key: 'monthly_budget', value: String(monthlyBudget) }, { onConflict: 'key' });
+
+                setModalStatus(`成功上传 ${payload.length} 笔本地记录及预算至 Supabase！`, 'success');
+                showToast(`已成功上传 ${payload.length} 笔数据至云端`, 'info');
+            } catch (err) {
+                console.error('上传失败:', err);
+                setModalStatus(`上传失败：${err.message}`, 'error');
+                showToast(`上传失败：${err.message}`, 'error');
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        function disconnectSupabase() {
+            localStorage.removeItem(STORAGE_KEY_SUPABASE);
+            supabaseClient = null;
+            isCloudConnected = false;
+            updateCloudStatusUI();
+            document.getElementById('sbUrlInput').value = '';
+            document.getElementById('sbKeyInput').value = '';
+            renderSbHistory();
+            setModalStatus('已断开 Supabase 连接，当前已切回本地存储模式。', 'info');
+            showToast('已断开云端连接，切回本地模式');
+        }
+
+        // ==================== Supabase 弹窗 UI ====================
+        function openSupabaseModal() {
+            renderSbHistory();
+            const cfg = getSavedSbConfig();
+            if (cfg) {
+                document.getElementById('sbUrlInput').value = cfg.url || '';
+                document.getElementById('sbKeyInput').value = cfg.key || '';
+            }
+            document.getElementById('sbModalStatusBox').classList.add('hidden');
+            updateCloudStatusUI();
+            document.getElementById('supabaseModal').classList.remove('hidden');
+            if (window.lucide) lucide.createIcons();
+        }
+
+        function closeSupabaseModal() {
+            document.getElementById('supabaseModal').classList.add('hidden');
+        }
+
+        function switchSbTab(tab) {
+            const isConfig = tab === 'config';
+            document.getElementById('sbPanelConfig').classList.toggle('hidden', !isConfig);
+            document.getElementById('sbPanelSql').classList.toggle('hidden', isConfig);
+            document.getElementById('sbTabConfig').className = isConfig
+                ? 'flex-1 py-2 text-xs sm:text-sm font-semibold rounded-lg bg-white text-gray-900 shadow-sm transition-all'
+                : 'flex-1 py-2 text-xs sm:text-sm font-semibold rounded-lg text-gray-500 hover:text-gray-900 transition-all';
+            document.getElementById('sbTabSql').className = !isConfig
+                ? 'flex-1 py-2 text-xs sm:text-sm font-semibold rounded-lg bg-white text-gray-900 shadow-sm transition-all'
+                : 'flex-1 py-2 text-xs sm:text-sm font-semibold rounded-lg text-gray-500 hover:text-gray-900 transition-all';
+        }
+
+        function toggleSbKeyVisibility() {
+            const input = document.getElementById('sbKeyInput');
+            const icon = document.getElementById('sbKeyEyeIcon');
+            if (input.type === 'password') {
+                input.type = 'text';
+                icon.setAttribute('data-lucide', 'eye-off');
+            } else {
+                input.type = 'password';
+                icon.setAttribute('data-lucide', 'eye');
+            }
+            if (window.lucide) lucide.createIcons();
+        }
+
+        function copySqlScript() {
+            const sql = document.getElementById('sqlScriptBlock').innerText;
+            const textarea = document.createElement('textarea');
+            textarea.value = sql;
+            textarea.style.position = 'fixed';
+            textarea.style.opacity = '0';
+            document.body.appendChild(textarea);
+            textarea.select();
+            try {
+                document.execCommand('copy');
+                showToast('建表 SQL 已复制到剪贴板', 'info');
+            } catch {
+                showToast('复制失败，请手动全选复制', 'error');
+            }
+            document.body.removeChild(textarea);
+        }
+
+        // ==================== 初始化 ====================
+        async function init() {
+            loadLocalData();
+
+            document.getElementById('inputDate').value = getTodayDateStr();
+            const monthPicker = document.getElementById('globalMonthPicker');
+            monthPicker.value = currentMonth;
+            monthPicker.addEventListener('change', (e) => {
+                currentMonth = e.target.value || getTodayMonthStr();
+                refreshAll();
+            });
+
+            renderCategoryGrid();
+            updateFilterCategoryOptions();
+            refreshAll();
+
+            // 尝试自动恢复 Supabase 连接
+            await initSupabaseFromStorage();
+        }
+
+        function refreshAll() {
+            updateOverviewStats();
+            renderRecords();
+            renderCharts();
+            if (window.lucide) lucide.createIcons();
+        }
+
+        // ==================== 示例数据 ====================
+        async function loadDemoData() {
+            const demos = generateDemoRecords().map((item, idx) => ({
+                ...item,
+                id: 'demo_' + Date.now() + '_' + idx
+            }));
+
+            if (isCloudConnected && supabaseClient) {
+                try {
+                    const { error } = await supabaseClient.from('transactions').insert(demos);
+                    if (error) throw error;
+                    records = [...demos, ...records];
+                    saveLocalRecords();
+                    refreshAll();
+                    showToast('示例数据已同步至 Supabase 云端', 'info');
+                } catch (err) {
+                    showToast(`写入云端失败：${err.message}`, 'error');
+                }
+            } else {
+                records = [...demos, ...records];
+                saveLocalRecords();
+                refreshAll();
+                showToast('已成功加载示例演示数据', 'info');
+            }
+        }
+
+        // ==================== 表单交互 ====================
+        function switchFormType(type) {
+            currentFormType = type;
+            const tabExpense = document.getElementById('tabExpense');
+            const tabIncome = document.getElementById('tabIncome');
+            const submitBtn = document.getElementById('submitBtn');
+            const submitBtnText = document.getElementById('submitBtnText');
+            const isEditing = !!document.getElementById('editRecordId').value;
+
+            if (type === 'expense') {
+                tabExpense.className = 'py-2 text-sm font-semibold rounded-lg transition-all bg-white text-expense shadow-sm';
+                tabIncome.className = 'py-2 text-sm font-semibold rounded-lg transition-all text-gray-500 hover:text-gray-800';
+                submitBtn.className = 'w-full py-3 rounded-xl text-sm font-semibold text-white bg-expense hover:bg-expense-dark active:scale-[0.99] transition-all shadow-sm flex items-center justify-center space-x-2 disabled:opacity-60';
+                submitBtnText.textContent = isEditing ? '更新支出记录' : '保存支出记录';
+                if (!CATEGORIES.expense.some(c => c.id === selectedCategoryId)) {
+                    selectedCategoryId = CATEGORIES.expense[0].id;
+                }
+            } else {
+                tabIncome.className = 'py-2 text-sm font-semibold rounded-lg transition-all bg-white text-income shadow-sm';
+                tabExpense.className = 'py-2 text-sm font-semibold rounded-lg transition-all text-gray-500 hover:text-gray-800';
+                submitBtn.className = 'w-full py-3 rounded-xl text-sm font-semibold text-white bg-income hover:bg-income-dark active:scale-[0.99] transition-all shadow-sm flex items-center justify-center space-x-2 disabled:opacity-60';
+                submitBtnText.textContent = isEditing ? '更新收入记录' : '保存收入记录';
+                if (!CATEGORIES.income.some(c => c.id === selectedCategoryId)) {
+                    selectedCategoryId = CATEGORIES.income[0].id;
+                }
+            }
+            renderCategoryGrid();
+        }
+
+        function renderCategoryGrid() {
+            const grid = document.getElementById('categoryGrid');
+            const list = CATEGORIES[currentFormType];
+            grid.innerHTML = list.map(cat => {
+                const isSelected = cat.id === selectedCategoryId;
+                const activeRing = currentFormType === 'expense'
+                    ? 'bg-expense-light text-expense border-expense ring-2 ring-expense/20'
+                    : 'bg-income-light text-income border-income ring-2 ring-income/20';
+                const normalClass = 'bg-gray-50 text-gray-600 border-transparent hover:bg-gray-100';
+
+                return `
+                    <button type="button" onclick="selectCategory('${cat.id}')"
+                        class="flex flex-col items-center justify-center py-2.5 px-1 rounded-xl border transition-all ${isSelected ? activeRing : normalClass}">
+                        <i data-lucide="${cat.icon}" class="w-4 h-4 mb-1"></i>
+                        <span class="text-xs font-medium">${cat.name}</span>
+                    </button>
+                `;
+            }).join('');
+            if (window.lucide) lucide.createIcons();
+        }
+
+        function selectCategory(id) {
+            selectedCategoryId = id;
+            renderCategoryGrid();
+        }
+
+        async function handleFormSubmit(e) {
+            e.preventDefault();
+            const amount = parseFloat(document.getElementById('inputAmount').value);
+            const date = document.getElementById('inputDate').value;
+            const note = document.getElementById('inputNote').value.trim();
+            const editId = document.getElementById('editRecordId').value;
+
+            if (isNaN(amount) || amount <= 0) {
+                showToast('请输入大于 0 的有效金额', 'error');
+                return;
+            }
+            if (!date) {
+                showToast('请选择记账日期', 'error');
+                return;
+            }
+
+            const roundedAmount = Math.round(amount * 100) / 100;
+            setSubmitLoading(true);
+
+            try {
+                if (editId) {
+                    const updatedRec = {
+                        id: editId,
+                        type: currentFormType,
+                        category: selectedCategoryId,
+                        amount: roundedAmount,
+                        date,
+                        note
+                    };
+
+                    if (isCloudConnected && supabaseClient) {
+                        const { error } = await supabaseClient
+                            .from('transactions')
+                            .update({
+                                type: updatedRec.type,
+                                category: updatedRec.category,
+                                amount: updatedRec.amount,
+                                date: updatedRec.date,
+                                note: updatedRec.note
+                            })
+                            .eq('id', editId);
+                        if (error) throw error;
+                    }
+
+                    const idx = records.findIndex(r => r.id === editId);
+                    if (idx !== -1) records[idx] = updatedRec;
+                    showToast(isCloudConnected ? '记录已更新并同步至云端' : '账单记录已更新');
+                } else {
+                    const newRecord = {
+                        id: 'rec_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                        type: currentFormType,
+                        category: selectedCategoryId,
+                        amount: roundedAmount,
+                        date,
+                        note
+                    };
+
+                    if (isCloudConnected && supabaseClient) {
+                        const { error } = await supabaseClient
+                            .from('transactions')
+                            .insert([newRecord]);
+                        if (error) throw error;
+                    }
+
+                    records.unshift(newRecord);
+                    showToast(isCloudConnected
+                        ? `已保存并同步至云端`
+                        : `已保存一笔${currentFormType === 'expense' ? '支出' : '收入'}`);
+                }
+
+                saveLocalRecords();
+                const recordMonth = date.slice(0, 7);
+                if (recordMonth !== currentMonth) {
+                    currentMonth = recordMonth;
+                    document.getElementById('globalMonthPicker').value = currentMonth;
+                }
+
+                resetForm();
+                refreshAll();
+            } catch (err) {
+                console.error('保存失败:', err);
+                showToast(`云端保存失败：${err.message || '请检查网络'}`, 'error');
+            } finally {
+                setSubmitLoading(false);
+            }
+        }
+
+        function editRecord(id) {
+            const rec = records.find(r => r.id === id);
+            if (!rec) return;
+
+            document.getElementById('editRecordId').value = rec.id;
+            document.getElementById('formTitle').textContent = '编辑记录';
+            document.getElementById('cancelEditBtn').classList.remove('hidden');
+
+            selectedCategoryId = rec.category;
+            switchFormType(rec.type);
+
+            document.getElementById('inputAmount').value = rec.amount;
+            document.getElementById('inputDate').value = rec.date;
+            document.getElementById('inputNote').value = rec.note || '';
+
+            if (window.innerWidth < 1024) {
+                document.getElementById('recordForm').scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            document.getElementById('inputAmount').focus();
+        }
+
+        function resetForm() {
+            document.getElementById('editRecordId').value = '';
+            document.getElementById('formTitle').textContent = '记一笔';
+            document.getElementById('cancelEditBtn').classList.add('hidden');
+            document.getElementById('inputAmount').value = '';
+            document.getElementById('inputNote').value = '';
+            document.getElementById('inputDate').value = getTodayDateStr();
+            switchFormType(currentFormType);
+        }
+
+        async function deleteRecord(id) {
+            try {
+                if (isCloudConnected && supabaseClient) {
+                    const { error } = await supabaseClient
+                        .from('transactions')
+                        .delete()
+                        .eq('id', id);
+                    if (error) throw error;
+                }
+
+                records = records.filter(r => r.id !== id);
+                saveLocalRecords();
+                if (document.getElementById('editRecordId').value === id) {
+                    resetForm();
+                }
+                refreshAll();
+                showToast(isCloudConnected ? '已删除并同步至云端' : '记录已删除');
+            } catch (err) {
+                console.error('删除失败:', err);
+                showToast(`云端删除失败：${err.message}`, 'error');
+            }
+        }
+
+        // ==================== 概览卡片计算 ====================
+        function updateOverviewStats() {
+            let totalIncomeAll = 0;
+            let totalExpenseAll = 0;
+            let monthIncome = 0;
+            let monthExpense = 0;
+            let incomeCount = 0;
+            let expenseCount = 0;
+
+            records.forEach(r => {
+                if (r.type === 'income') {
+                    totalIncomeAll += r.amount;
+                    if (r.date.startsWith(currentMonth)) {
+                        monthIncome += r.amount;
+                        incomeCount++;
+                    }
+                } else {
+                    totalExpenseAll += r.amount;
+                    if (r.date.startsWith(currentMonth)) {
+                        monthExpense += r.amount;
+                        expenseCount++;
+                    }
+                }
+            });
+
+            const totalBalance = totalIncomeAll - totalExpenseAll;
+            const monthBalance = monthIncome - monthExpense;
+
+            document.getElementById('statTotalBalance').textContent = formatMoney(totalBalance);
+            document.getElementById('statMonthBalance').textContent = (monthBalance >= 0 ? '¥' : '-¥') + formatMoney(Math.abs(monthBalance));
+            document.getElementById('statMonthIncome').textContent = formatMoney(monthIncome);
+            document.getElementById('statIncomeCount').textContent = `本月共 ${incomeCount} 笔收入`;
+            document.getElementById('statMonthExpense').textContent = formatMoney(monthExpense);
+            document.getElementById('statExpenseCount').textContent = `本月共 ${expenseCount} 笔支出`;
+
+            const remaining = monthlyBudget - monthExpense;
+            const percent = monthlyBudget > 0 ? Math.round((monthExpense / monthlyBudget) * 100) : (monthExpense > 0 ? 100 : 0);
+            const barWidth = Math.min(percent, 100);
+            const isOver = monthExpense > monthlyBudget;
+
+            document.getElementById('budgetTotalText').textContent = `¥${formatMoney(monthlyBudget)}`;
+            const remEl = document.getElementById('budgetRemainingText');
+            remEl.textContent = isOver ? `超支 ¥${formatMoney(Math.abs(remaining))}` : `¥${formatMoney(remaining)}`;
+            remEl.className = `text-xl font-bold mt-0.5 ${isOver ? 'text-rose-600' : 'text-gray-900'}`;
+
+            const badgeEl = document.getElementById('budgetPercentText');
+            badgeEl.textContent = `${percent}%`;
+            badgeEl.className = `text-xs font-semibold px-2 py-0.5 rounded-full ${isOver ? 'bg-rose-50 text-rose-600' : percent > 80 ? 'bg-amber-50 text-amber-600' : 'bg-emerald-50 text-emerald-600'}`;
+
+            const barEl = document.getElementById('budgetProgressBar');
+            barEl.style.width = `${barWidth}%`;
+            barEl.className = `h-2.5 rounded-full transition-all duration-500 ${isOver ? 'bg-rose-500' : percent > 80 ? 'bg-amber-500' : 'bg-emerald-500'}`;
+
+            const [y, m] = currentMonth.split('-');
+            document.getElementById('pieChartMonthLabel').textContent = `${y}年${Number(m)}月`;
+        }
+
+        // ==================== 账单明细渲染与筛选 ====================
+        function updateFilterCategoryOptions() {
+            const typeFilter = document.getElementById('filterType').value;
+            const catSelect = document.getElementById('filterCategory');
+            const prevVal = catSelect.value;
+
+            let options = '<option value="all">全部分类</option>';
+            if (typeFilter === 'all' || typeFilter === 'expense') {
+                options += '<optgroup label="支出分类">' +
+                    CATEGORIES.expense.map(c => `<option value="expense:${c.id}">${c.name}</option>`).join('') +
+                    '</optgroup>';
+            }
+            if (typeFilter === 'all' || typeFilter === 'income') {
+                options += '<optgroup label="收入分类">' +
+                    CATEGORIES.income.map(c => `<option value="income:${c.id}">${c.name}</option>`).join('') +
+                    '</optgroup>';
+            }
+            catSelect.innerHTML = options;
+            if ([...catSelect.options].some(o => o.value === prevVal)) {
+                catSelect.value = prevVal;
+            }
+        }
+
+        function renderRecords() {
+            const search = document.getElementById('filterSearch').value.trim().toLowerCase();
+            const typeFilter = document.getElementById('filterType').value;
+            const catFilter = document.getElementById('filterCategory').value;
+
+            const filtered = records
+                .filter(r => r.date.startsWith(currentMonth))
+                .filter(r => typeFilter === 'all' || r.type === typeFilter)
+                .filter(r => catFilter === 'all' || `${r.type}:${r.category}` === catFilter)
+                .filter(r => {
+                    if (!search) return true;
+                    const cat = getCategoryInfo(r.type, r.category);
+                    return (r.note || '').toLowerCase().includes(search) || cat.name.toLowerCase().includes(search);
+                })
+                .sort((a, b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id)));
+
+            document.getElementById('filteredCountBadge').textContent = `${filtered.length} 笔`;
+            const listEl = document.getElementById('recordsList');
+            const emptyEl = document.getElementById('recordsEmptyState');
+
+            if (filtered.length === 0) {
+                listEl.innerHTML = '';
+                emptyEl.classList.remove('hidden');
+                return;
+            }
+
+            emptyEl.classList.add('hidden');
+            listEl.innerHTML = filtered.map(r => {
+                const cat = getCategoryInfo(r.type, r.category);
+                const isIncome = r.type === 'income';
+                return `
+                    <div class="group flex items-center justify-between px-5 py-3.5 hover:bg-gray-50/80 transition-colors cursor-pointer" onclick="editRecord('${r.id}')">
+                        <div class="flex items-center space-x-3.5 min-w-0">
+                            <div class="w-10 h-10 rounded-xl ${cat.bg} ${cat.text} flex items-center justify-center shrink-0">
+                                <i data-lucide="${cat.icon}" class="w-5 h-5"></i>
+                            </div>
+                            <div class="min-w-0">
+                                <div class="flex items-center space-x-2">
+                                    <span class="text-sm font-semibold text-gray-900 truncate">${cat.name}</span>
+                                    ${r.note ? `<span class="text-xs text-gray-400 truncate max-w-[140px] sm:max-w-[240px]">· ${r.note}</span>` : ''}
+                                </div>
+                                <div class="text-xs text-gray-400 mt-0.5">${r.date}</div>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center space-x-3 shrink-0 ml-3">
+                            <span class="text-sm sm:text-base font-bold ${isIncome ? 'text-income' : 'text-expense'}">
+                                ${isIncome ? '+' : '-'}¥${formatMoney(r.amount)}
+                            </span>
+                            <div class="flex items-center space-x-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity" onclick="event.stopPropagation()">
+                                <button onclick="editRecord('${r.id}')" title="编辑"
+                                    class="p-1.5 rounded-lg text-gray-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors">
+                                    <i data-lucide="pencil" class="w-4 h-4"></i>
+                                </button>
+                                <button onclick="deleteRecord('${r.id}')" title="删除"
+                                    class="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-colors">
+                                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            if (window.lucide) lucide.createIcons();
+        }
+
+        // ==================== 图表渲染 (Chart.js) ====================
+        function switchTrendMode(mode) {
+            trendMode = mode;
+            const btn7d = document.getElementById('trend7dBtn');
+            const btn6m = document.getElementById('trend6mBtn');
+            if (mode === '7d') {
+                btn7d.className = 'px-2 py-1 rounded-md bg-white text-gray-900 shadow-sm transition-all';
+                btn6m.className = 'px-2 py-1 rounded-md text-gray-500 hover:text-gray-900 transition-all';
+            } else {
+                btn6m.className = 'px-2 py-1 rounded-md bg-white text-gray-900 shadow-sm transition-all';
+                btn7d.className = 'px-2 py-1 rounded-md text-gray-500 hover:text-gray-900 transition-all';
+            }
+            renderTrendChart();
+        }
+
+        function renderCharts() {
+            renderPieChart();
+            renderTrendChart();
+        }
+
+        function renderPieChart() {
+            const monthExpenses = records.filter(r => r.type === 'expense' && r.date.startsWith(currentMonth));
+            const emptyState = document.getElementById('pieEmptyState');
+            const canvas = document.getElementById('categoryPieChart');
+
+            if (pieChartInstance) pieChartInstance.destroy();
+
+            if (monthExpenses.length === 0) {
+                emptyState.classList.remove('hidden');
+                canvas.style.opacity = '0';
+                return;
+            }
+
+            emptyState.classList.add('hidden');
+            canvas.style.opacity = '1';
+
+            const grouped = {};
+            monthExpenses.forEach(r => {
+                grouped[r.category] = (grouped[r.category] || 0) + r.amount;
+            });
+
+            const sortedEntries = Object.entries(grouped).sort((a, b) => b[1] - a[1]);
+            const labels = sortedEntries.map(([id]) => getCategoryInfo('expense', id).name);
+            const data = sortedEntries.map(([, val]) => val);
+            const colors = sortedEntries.map(([id]) => getCategoryInfo('expense', id).color);
+
+            pieChartInstance = new Chart(canvas, {
+                type: 'doughnut',
+                data: {
+                    labels,
+                    datasets: [{
+                        data,
+                        backgroundColor: colors,
+                        borderWidth: 2,
+                        borderColor: '#ffffff',
+                        hoverOffset: 6
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    cutout: '64%',
+                    plugins: {
+                        legend: {
+                            position: 'right',
+                            labels: {
+                                boxWidth: 10,
+                                usePointStyle: true,
+                                pointStyle: 'circle',
+                                font: { size: 11, family: 'Inter' },
+                                color: '#4b5563'
+                            }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: (ctx) => {
+                                    const total = ctx.dataset.data.reduce((a, b) => a + b, 0);
+                                    const pct = ((ctx.raw / total) * 100).toFixed(1);
+                                    return ` ${ctx.label}: ¥${formatMoney(ctx.raw)} (${pct}%)`;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        function renderTrendChart() {
+            const canvas = document.getElementById('trendBarChart');
+            if (barChartInstance) barChartInstance.destroy();
+
+            let labels = [];
+            let incomeData = [];
+            let expenseData = [];
+
+            if (trendMode === '7d') {
+                const today = new Date();
+                for (let i = 6; i >= 0; i--) {
+                    const d = new Date(today);
+                    d.setDate(d.getDate() - i);
+                    const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                    labels.push(`${d.getMonth() + 1}/${d.getDate()}`);
+
+                    let inc = 0, exp = 0;
+                    records.forEach(r => {
+                        if (r.date === dateStr) {
+                            if (r.type === 'income') inc += r.amount;
+                            else exp += r.amount;
+                        }
+                    });
+                    incomeData.push(inc);
+                    expenseData.push(exp);
+                }
+            } else {
+                const now = new Date();
+                for (let i = 5; i >= 0; i--) {
+                    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+                    const mStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+                    labels.push(`${d.getMonth() + 1}月`);
+
+                    let inc = 0, exp = 0;
+                    records.forEach(r => {
+                        if (r.date.startsWith(mStr)) {
+                            if (r.type === 'income') inc += r.amount;
+                            else exp += r.amount;
+                        }
+                    });
+                    incomeData.push(inc);
+                    expenseData.push(exp);
+                }
+            }
+
+            barChartInstance = new Chart(canvas, {
+                type: 'bar',
+                data: {
+                    labels,
+                    datasets: [
+                        {
+                            label: '收入',
+                            data: incomeData,
+                            backgroundColor: '#10b981',
+                            borderRadius: 6,
+                            maxBarThickness: 18
+                        },
+                        {
+                            label: '支出',
+                            data: expenseData,
+                            backgroundColor: '#f43f5e',
+                            borderRadius: 6,
+                            maxBarThickness: 18
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: {
+                            grid: { display: false },
+                            ticks: { font: { size: 11 }, color: '#6b7280' }
+                        },
+                        y: {
+                            beginAtZero: true,
+                            grid: { color: '#f3f4f6' },
+                            ticks: {
+                                font: { size: 10 },
+                                color: '#9ca3af',
+                                callback: (v) => v >= 1000 ? (v / 1000) + 'k' : v
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            position: 'top',
+                            align: 'end',
+                            labels: {
+                                boxWidth: 10,
+                                usePointStyle: true,
+                                pointStyle: 'circle',
+                                font: { size: 11 }
+                            }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: (ctx) => ` ${ctx.dataset.label}: ¥${formatMoney(ctx.raw)}`
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        // ==================== 预算模态框 ====================
+        function openBudgetModal() {
+            document.getElementById('budgetInput').value = monthlyBudget;
+            document.getElementById('budgetModal').classList.remove('hidden');
+            setTimeout(() => document.getElementById('budgetInput').focus(), 50);
+        }
+
+        function closeBudgetModal() {
+            document.getElementById('budgetModal').classList.add('hidden');
+        }
+
+        async function saveBudget() {
+            const val = parseFloat(document.getElementById('budgetInput').value);
+            if (isNaN(val) || val < 0) {
+                showToast('请输入有效的预算金额', 'error');
+                return;
+            }
+            try {
+                if (isCloudConnected && supabaseClient) {
+                    const { error } = await supabaseClient
+                        .from('settings')
+                        .upsert({ key: 'monthly_budget', value: String(val) }, { onConflict: 'key' });
+                    if (error) throw error;
+                }
+                monthlyBudget = val;
+                saveLocalBudget();
+                closeBudgetModal();
+                updateOverviewStats();
+                showToast(isCloudConnected ? '月度预算已同步至云端' : '月度预算已更新');
+            } catch (err) {
+                console.error('保存预算失败:', err);
+                showToast(`云端保存预算失败：${err.message}`, 'error');
+            }
+        }
+
+        // ==================== 数据导出与清空 ====================
+        function exportCSV() {
+            if (records.length === 0) {
+                showToast('暂无数据可导出', 'error');
+                return;
+            }
+            const headers = ['日期', '类型', '分类', '金额', '备注'];
+            const rows = records
+                .slice()
+                .sort((a, b) => b.date.localeCompare(a.date))
+                .map(r => {
+                    const catName = getCategoryInfo(r.type, r.category).name;
+                    const typeName = r.type === 'income' ? '收入' : '支出';
+                    const safeNote = `"${(r.note || '').replace(/"/g, '""')}"`;
+                    return [r.date, typeName, catName, r.amount.toFixed(2), safeNote].join(',');
+                });
+
+            const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.setAttribute('href', url);
+            link.setAttribute('download', `青柠记账导出_${getTodayDateStr()}.csv`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+            showToast('CSV 账单导出成功');
+        }
+
+        function openClearModal() {
+            document.getElementById('clearModal').classList.remove('hidden');
+        }
+
+        function closeClearModal() {
+            document.getElementById('clearModal').classList.add('hidden');
+        }
+
+        async function confirmClearAllData() {
+            try {
+                if (isCloudConnected && supabaseClient) {
+                    const { error } = await supabaseClient
+                        .from('transactions')
+                        .delete()
+                        .neq('id', '__non_existent_id__');
+                    if (error) throw error;
+                }
+                records = [];
+                saveLocalRecords();
+                closeClearModal();
+                resetForm();
+                refreshAll();
+                showToast(isCloudConnected ? '已清空云端与本地账单数据' : '已清空所有账单数据');
+            } catch (err) {
+                console.error('清空失败:', err);
+                showToast(`清空云端数据失败：${err.message}`, 'error');
+            }
+        }
+
+        // 启动应用
+        window.addEventListener('DOMContentLoaded', init);
+    </script>
+</body>
+</html>
